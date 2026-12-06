@@ -72,6 +72,7 @@ RUN groupadd -r autoclip && useradd -r -g autoclip autoclip
 RUN apt-get update && apt-get install -y \
     ffmpeg \
     curl \
+    gosu \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
@@ -99,8 +100,6 @@ RUN chmod +x *.sh
 RUN chmod +x docker-entrypoint.sh
 RUN chmod -R 755 data logs
 
-# 切换到非root用户
-USER autoclip
 
 # 暴露端口
 # Web UI and API share the same listener; Compose publishes it on 3000 and 8000.
