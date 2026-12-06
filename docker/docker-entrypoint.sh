@@ -5,7 +5,7 @@ cd /app
 export PYTHONPATH=/app PYTHONUNBUFFERED=1
 
 # Prepare Railway persistent volume
-mkdir -p /app/data
+mkdir -p /app/data/projects /app/data/uploads /app/data/temp /app/data/output /app/logs
 chown -R autoclip:autoclip /app/data /app/logs
 
 # Create application data folders
