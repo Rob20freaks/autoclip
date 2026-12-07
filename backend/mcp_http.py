@@ -47,6 +47,7 @@ def _scan_storage():
 
     folder_stats = {}
     database_files = []
+    largest_files = []
     total_bytes = 0
     total_files = 0
 
@@ -69,6 +70,10 @@ def _scan_storage():
             stats["files"] += 1
             total_bytes += size
             total_files += 1
+            largest_files.append({
+                "path": str(path.relative_to(data_dir)),
+                "bytes": size,
+            })
 
             if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
                 database_files.append({
@@ -84,6 +89,7 @@ def _scan_storage():
         "total": {"bytes": total_bytes, "files": total_files},
         "folders": folder_stats,
         "database_files": database_files,
+        "largest_files": sorted(largest_files, key=lambda item: item["bytes"], reverse=True)[:50],
         "filesystem": {
             "total_bytes": disk.total,
             "used_bytes": disk.used,
