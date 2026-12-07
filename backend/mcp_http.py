@@ -1,0 +1,109 @@
+"""Remote Streamable HTTP transport for connecting AutoClip to ChatGPT.
+
+Run with:
+    uvicorn backend.mcp_http:app --host 0.0.0.0 --port 8000
+
+MCP endpoint: /mcp
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from starlette.applications import Starlette
+from starlette.responses import HTMLResponse, JSONResponse
+from starlette.routing import Mount, Route
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+
+from backend.mcp_server import server, configure_environment, setup_logging
+# Register the higher-level YouTube workflow tool on the same MCP server.
+import backend.mcp_app_tools  # noqa: F401
+
+
+lowlevel_server = getattr(server, "_lowlevel_server", None) or getattr(server, "_mcp_server", None)
+if lowlevel_server is None:
+    raise RuntimeError("AutoClip MCP SDK server internals are not available")
+
+session_manager = StreamableHTTPSessionManager(
+    app=lowlevel_server,
+    event_store=None,
+    json_response=True,
+    stateless=True,
+)
+
+
+async def handle_mcp(scope, receive, send):
+    await session_manager.handle_request(scope, receive, send)
+
+
+async def health(_request):
+    return JSONResponse({"ok": True, "service": "autoclip-mcp", "mcp_endpoint": "/mcp"})
+
+
+async def home(_request):
+    return HTMLResponse("""<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoClip MCP</title><style>
+:root{color-scheme:dark}body{font:16px system-ui;background:#10131b;color:#eef2ff;max-width:760px;margin:8vh auto;padding:24px}
+main{background:#1b2130;border:1px solid #30394d;border-radius:18px;padding:28px}
+h1{margin-top:0}input,button{font:inherit;border-radius:10px;padding:13px;border:1px solid #48536c}
+input{box-sizing:border-box;width:100%;background:#111827;color:white;margin:12px 0}
+button{background:#7c5cff;color:white;border:0;font-weight:700;cursor:pointer}
+small{color:#aeb9ce}.status{white-space:pre-wrap;margin-top:18px;color:#c7d2fe}
+</style></head><body><main><h1>AutoClip</h1>
+<p>Ubah video YouTube menjadi klip vertikal secara otomatis.</p>
+<form id="f"><label>URL YouTube</label><input id="url" type="url" required placeholder="https://www.youtube.com/watch?v=..." />
+<button type="submit">Buat klip otomatis</button></form>
+<p><small>Target durasi 60–90 detik · 9:16 · Shorts, TikTok, Reels</small></p>
+<div class="status" id="s">Siap menerima URL YouTube.</div></main>
+<script>
+const form=document.getElementById('f'),statusBox=document.getElementById('s');
+form.addEventListener('submit',async e=>{e.preventDefault();statusBox.textContent='Memulai proses…';
+try{const r=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({youtube_url:document.getElementById('url').value})});
+const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Gagal memulai');statusBox.textContent='Job: '+d.project_id+'\nMemproses…';
+let done=false;while(!done){await new Promise(res=>setTimeout(res,5000));const q=await fetch('/api/jobs/'+encodeURIComponent(d.project_id));const st=await q.json();statusBox.textContent='Status: '+st.status+'\nTahap: '+(st.stage||st.phase||'')+'\n'+JSON.stringify(st.outputs||[],null,2);done=['completed','partial','failed','cancelled'].includes(st.status)}}
+catch(err){statusBox.textContent='Error: '+err.message}});
+</script></body></html>""")
+
+
+async def create_job(request):
+    from backend.mcp_app_tools import create_youtube_clips
+    try:
+        body = await request.json()
+        result = create_youtube_clips(
+            youtube_url=body.get("youtube_url", ""),
+            max_clips=body.get("max_clips", 5),
+            platforms=body.get("platforms"),
+        )
+        status = 200 if result.get("ok") else 400
+        return JSONResponse(result, status_code=status)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:500]}, status_code=500)
+
+
+async def job_status(request):
+    from backend.mcp_server import get_quick_output_status
+    project_id = request.path_params["project_id"]
+    try:
+        return JSONResponse(get_quick_output_status(project_id, export_kits=True))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:500]}, status_code=500)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    configure_environment()
+    setup_logging(verbose=False)
+    async with session_manager.run():
+        yield
+
+
+app = Starlette(
+    routes=[
+        Route("/", home),
+        Route("/health", health),
+        Route("/api/jobs", create_job, methods=["POST"]),
+        Route("/api/jobs/{project_id:str}", job_status, methods=["GET"]),
+        Mount("/mcp", app=handle_mcp),
+    ],
+    lifespan=lifespan,
+)
