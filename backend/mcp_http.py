@@ -247,7 +247,7 @@ class BasicAuthMiddleware:
                 status_code=401,
                 headers={"WWW-Authenticate": 'Basic realm="UTF-8"'},
             )
-            await self.app(scope, receive, send)
+            await response(scope, receive, send)
             return
         await self.app(scope, receive, send)
 
