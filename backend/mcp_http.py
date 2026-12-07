@@ -92,7 +92,7 @@ class BasicAuthMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("path") == "/health":
+        if scope["type"] != "http" or scope.get("path", "").rstrip("/") == "/health":
             await self.app(scope, receive, send)
             return
 
@@ -134,8 +134,9 @@ async def lifespan(_app):
 
 app = Starlette(
     routes=[
-        Route("/", home),
         Route("/health", health),
+        Route("/health/", health),
+        Route("/", home),
         Route("/api/jobs", create_job, methods=["POST"]),
         Route("/api/jobs/{project_id:str}", job_status, methods=["GET"]),
         Mount("/mcp", app=handle_mcp),
