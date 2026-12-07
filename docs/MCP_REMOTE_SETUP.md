@@ -21,7 +21,7 @@ Health endpoints remain unauthenticated for Railway health checks. The MCP route
 The existing local MCP server remains available and does not require a public domain. From the repository root, install the project dependencies and register the server with Gemini CLI:
 
 ```bash
-gemini mcp add autoclip -- python -m backend.mcp_server
+gemini mcp add autoclip python -m backend.mcp_server
 ```
 
 Run Gemini CLI from the AutoClip repository environment so it can import the `backend` package and access the configured media/data directories.
