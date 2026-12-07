@@ -322,12 +322,11 @@ def create_app(mode: str = "web") -> FastAPI:
                 )
             return await call_next(request)
 
-        # Railway deployments must never disable web/API authentication through
-        # an environment override. Local development remains opt-in.
-        auth_setting = os.getenv("AUTOCLIP_REQUIRE_WEB_AUTH", "").strip().lower()
+        from backend.core.remote_mcp_auth import web_auth_required
+
+        auth_setting = os.getenv("AUTOCLIP_REQUIRE_WEB_AUTH", "")
         is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID"))
-        require_web_auth = is_railway or auth_setting in {"1", "true", "yes", "on"}
-        if not require_web_auth:
+        if not web_auth_required(auth_setting, is_railway):
             return await call_next(request)
 
         expected_user = os.getenv("AUTOCLIP_WEB_AUTH_USERNAME", "")
