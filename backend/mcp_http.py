@@ -8,7 +8,7 @@ import secrets
 from contextlib import asynccontextmanager
 
 from starlette.applications import Starlette
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
@@ -85,6 +85,34 @@ async def job_status(request):
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": str(exc)[:500]}, status_code=500)
 
+async def download_output(request):
+    from pathlib import Path
+    from backend.services import quick_output_runner as quick
+
+    project_id = request.path_params["project_id"]
+    kind = request.path_params["kind"]
+    try:
+        index = int(request.path_params["index"])
+        result = quick.status(project_id, export_kits=True)
+        outputs = result.get("outputs", [])
+        if index < 0 or index >= len(outputs):
+            return PlainTextResponse("Output not found.", status_code=404)
+        field = {"video": "video_path", "cover": "cover_path", "kit": "kit_path"}.get(kind)
+        if not field:
+            return PlainTextResponse("Unsupported file type.", status_code=400)
+        raw_path = outputs[index].get(field)
+        project_dir = Path(result.get("project_dir", "")).resolve()
+        if not raw_path:
+            return PlainTextResponse("File is not ready.", status_code=404)
+        path = Path(raw_path).resolve()
+        if project_dir not in path.parents or not path.is_file():
+            return PlainTextResponse("File not found.", status_code=404)
+        return FileResponse(path, filename=path.name)
+    except (ValueError, FileNotFoundError):
+        return PlainTextResponse("Project or file not found.", status_code=404)
+    except Exception as exc:  # noqa: BLE001
+        return PlainTextResponse(str(exc)[:300], status_code=500)
+
 
 class BasicAuthMiddleware:
     """Fail-closed HTTP Basic auth for the UI, JSON API and MCP endpoint."""
@@ -139,6 +167,7 @@ app = Starlette(
         Route("/", home),
         Route("/api/jobs", create_job, methods=["POST"]),
         Route("/api/jobs/{project_id:str}", job_status, methods=["GET"]),
+        Route("/api/jobs/{project_id:str}/files/{kind:str}/{index:int}", download_output, methods=["GET"]),
         Mount("/mcp", app=handle_mcp),
     ],
     lifespan=lifespan,
