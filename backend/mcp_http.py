@@ -157,6 +157,12 @@ class BasicAuthMiddleware:
                 )
                 await response(scope, receive, send)
                 return
+            # Starlette Mount("/mcp") otherwise redirects the exact /mcp
+            # endpoint to /mcp/ with HTTP 307. Some MCP clients do not follow
+            # that redirect for POST requests, so normalize it internally.
+            if scope.get("path") == "/mcp":
+                scope["path"] = "/mcp/"
+                scope["raw_path"] = b"/mcp/"
             await self.app(scope, receive, send)
             return
 
