@@ -322,6 +322,9 @@ def create_app(mode: str = "web") -> FastAPI:
                 )
             return await call_next(request)
 
+        if os.getenv("AUTOCLIP_REQUIRE_WEB_AUTH", "").strip().lower() not in {"1", "true", "yes", "on"}:
+            return await call_next(request)
+
         expected_user = os.getenv("AUTOCLIP_WEB_AUTH_USERNAME", "")
         expected_password = os.getenv("AUTOCLIP_WEB_AUTH_PASSWORD", "")
         if not expected_user or not expected_password:
