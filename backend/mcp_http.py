@@ -130,6 +130,40 @@ async def storage_report(_request):
         return JSONResponse({"ok": False, "error": f"Storage scan failed: {type(exc).__name__}"}, status_code=500)
 
 
+async def cleanup_failed_partial_page(_request):
+    return HTMLResponse("""<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bersihkan file sementara AutoClip</title>
+<style>body{font:16px system-ui;background:#10131b;color:#eef2ff;max-width:620px;margin:8vh auto;padding:24px}main{background:#1b2130;border:1px solid #30394d;border-radius:16px;padding:24px}button{font:inherit;padding:12px 18px;border:0;border-radius:9px;background:#b45309;color:white;font-weight:700;cursor:pointer}</style></head>
+<body><main><h2>Bersihkan file sementara yang gagal</h2>
+<p>Halaman ini hanya menghapus <code>projects/17153e61-06f9-47dc-bdfa-86b2a1a6de49/raw/input.f399.mp4.part</code> (sekitar 197 MB).</p>
+<p>Proyek, metadata, database, dan runtime AutoClip tidak dihapus.</p>
+<form method="post" action="/admin/cleanup-failed-part"><button type="submit">Hapus file sementara 197 MB</button></form></main></body></html>""")
+
+
+async def cleanup_failed_partial(_request):
+    project_id = "17153e61-06f9-47dc-bdfa-86b2a1a6de49"
+    relative = Path("projects") / project_id / "raw" / "input.f399.mp4.part"
+    data_dir = Path("/app/data").resolve()
+    target = data_dir / relative
+    try:
+        from backend.services.quick_output_runner import status as get_project_status
+        current = await asyncio.to_thread(get_project_status, project_id, export_kits=False)
+        if current.get("status") != "failed":
+            return JSONResponse({"ok": False, "error": "Project is not failed; file was not deleted."}, status_code=409)
+        if target.is_symlink() or not target.is_file():
+            return JSONResponse({"ok": False, "error": "Target file is missing or is not a regular file."}, status_code=404)
+        resolved = target.resolve()
+        if data_dir not in resolved.parents or resolved != (data_dir / relative):
+            return JSONResponse({"ok": False, "error": "Target path validation failed."}, status_code=400)
+        size = target.stat().st_size
+        await asyncio.to_thread(target.unlink)
+        return JSONResponse({"ok": True, "deleted": str(relative), "bytes_freed": size,
+                             "message": "Only the approved failed partial video file was deleted."})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"Cleanup failed: {type(exc).__name__}"}, status_code=500)
+
+
 async def home(_request):
     return HTMLResponse("""<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -296,6 +330,8 @@ app = Starlette(
         Route("/health/", health),
         Route("/", home),
         Route("/admin/storage-report", storage_report, methods=["GET"]),
+        Route("/admin/cleanup", cleanup_failed_partial_page, methods=["GET"]),
+        Route("/admin/cleanup-failed-part", cleanup_failed_partial, methods=["POST"]),
         Route("/api/jobs", create_job, methods=["POST"]),
         Route("/api/jobs/{project_id:str}", job_status, methods=["GET"]),
         Route("/api/jobs/{project_id:str}/files/{kind:str}/{index:int}", download_output, methods=["GET"]),
