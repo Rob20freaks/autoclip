@@ -81,14 +81,38 @@ def _scan_storage():
                     "bytes": size,
                 })
 
+    project_statuses = []
+    projects_root = data_dir / "projects"
+    if projects_root.is_dir():
+        from backend.services.quick_output_runner import status as get_project_status
+        for project_dir in projects_root.iterdir():
+            if not project_dir.is_dir() or project_dir.is_symlink():
+                continue
+            try:
+                current = get_project_status(project_dir.name, export_kits=False)
+                project_statuses.append({
+                    "project_id": project_dir.name,
+                    "status": current.get("status"),
+                    "phase": current.get("phase"),
+                    "error": (current.get("error") or "")[:240] or None,
+                })
+            except Exception as exc:  # noqa: BLE001
+                project_statuses.append({
+                    "project_id": project_dir.name,
+                    "status": "unknown",
+                    "phase": None,
+                    "error": type(exc).__name__,
+                })
+
     disk = shutil.disk_usage(data_dir)
     return {
         "ok": True,
-        "scope": "read-only; file contents are not opened",
+        "scope": "read-only; media contents are not opened; project status metadata is read",
         "data_dir": str(data_dir),
         "total": {"bytes": total_bytes, "files": total_files},
         "folders": folder_stats,
         "database_files": database_files,
+        "project_statuses": project_statuses,
         "largest_files": sorted(largest_files, key=lambda item: item["bytes"], reverse=True)[:50],
         "filesystem": {
             "total_bytes": disk.total,
