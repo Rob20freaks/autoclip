@@ -272,6 +272,93 @@ def create_app(mode: str = "web") -> FastAPI:
                 content={"status": "error", "detail": str(e)}
             )
     
+    # Remote MCP bridge. The MCP SDK's mounted sub-app lifespan is not entered by
+    # FastAPI, so the parent app explicitly owns the session-manager task below.
+    from backend.mcp_server import server as mcp_server
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    configured_hosts = [
+        item.strip() for item in os.getenv("AUTOCLIP_MCP_ALLOWED_HOSTS", "").split(",")
+        if item.strip()
+    ]
+    mcp_hosts = ["localhost:*", "127.0.0.1:*", "[::1]:*"] + configured_hosts
+    mcp_http_app = mcp_server.streamable_http_app(
+        streamable_http_path="/",
+        json_response=True,
+        stateless_http=True,
+        host="0.0.0.0",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=mcp_hosts,
+            allowed_origins=[],
+        ),
+    )
+    app.mount("/mcp", mcp_http_app, name="mcp")
+
+    @app.middleware("http")
+    async def integration_auth(request, call_next):
+        """Fail closed: public health checks, bearer-protected MCP, Basic-auth web API."""
+        import base64
+        import binascii
+        import hmac
+        from fastapi.responses import PlainTextResponse
+
+        path = request.url.path
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        if path in {"/health", "/api/health", "/api/v1/health", "/api/v1/health/"}:
+            return await call_next(request)
+
+        if path == "/mcp" or path.startswith("/mcp/"):
+            expected = os.getenv("AUTOCLIP_MCP_BEARER_TOKEN", "")
+            allowed_public_hosts = bool(configured_hosts)
+            if not expected or not allowed_public_hosts:
+                return PlainTextResponse("MCP endpoint is not configured", status_code=503)
+            scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not hmac.compare_digest(supplied, expected):
+                return PlainTextResponse(
+                    "Unauthorized", status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            return await call_next(request)
+
+        expected_user = os.getenv("AUTOCLIP_WEB_AUTH_USERNAME", "")
+        expected_password = os.getenv("AUTOCLIP_WEB_AUTH_PASSWORD", "")
+        if not expected_user or not expected_password:
+            return PlainTextResponse("Web API authentication is not configured", status_code=503)
+        scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
+        try:
+            decoded = base64.b64decode(encoded, validate=True).decode("utf-8") if scheme.lower() == "basic" else ""
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            decoded = ""
+        supplied_user, separator, supplied_password = decoded.partition(":")
+        valid_user = hmac.compare_digest(supplied_user, expected_user)
+        valid_password = hmac.compare_digest(supplied_password, expected_password)
+        if not separator or not (valid_user and valid_password):
+            return PlainTextResponse(
+                "Unauthorized", status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="AutoClip", charset="UTF-8"'},
+            )
+        return await call_next(request)
+
+    async def _run_mcp_session_manager():
+        import asyncio
+        async with mcp_server.session_manager.run():
+            await asyncio.Event().wait()
+
+    @app.on_event("startup")
+    async def start_mcp_session_manager():
+        import asyncio
+        app.state.mcp_session_task = asyncio.create_task(_run_mcp_session_manager())
+
+    @app.on_event("shutdown")
+    async def stop_mcp_session_manager():
+        import asyncio
+        task = getattr(app.state, "mcp_session_task", None)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     # HashRouter only needs index.html at /. Mount last so API routes retain
     # precedence; expose only the built frontend, never the project/data root.
     if mode == "web" and (WEB_DIST_DIR / "index.html").is_file():
