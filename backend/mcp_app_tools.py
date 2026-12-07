@@ -59,14 +59,24 @@ function payload(result){
   try{return JSON.parse(text)}catch{return {message:text,isError:result?.isError}}
 }
 function showStatus(value){statusEl.textContent=typeof value==="string"?value:JSON.stringify(value,null,2)}
-function renderOutputs(rows){
+function renderOutputs(rows,projectId){
   outputsEl.replaceChildren();
   for(const [i,row] of (rows||[]).entries()){
     const card=document.createElement("div");card.className="output";
     const title=document.createElement("strong");title.textContent=row.post?.title||row.result?.title||("Clip "+(i+1));
     const details=document.createElement("div");details.className="muted";
     details.textContent=[row.status,row.video_path?"MP4 ready":null,row.kit_path?"Publish kit ready":null].filter(Boolean).join(" · ");
-    card.append(title,details);outputsEl.append(card);
+    card.append(title,details);
+    const links=document.createElement("div");links.className="meta";
+    for(const kind of ["video","cover","kit"]){
+      if(!row[({video:"video_path",cover:"cover_path",kit:"kit_path"})[kind]])continue;
+      const a=document.createElement("a");
+      a.href="/api/jobs/"+encodeURIComponent(projectId)+"/files/"+kind+"/"+i;
+      a.target="_blank";a.rel="noopener noreferrer";a.textContent="Download "+kind;
+      a.style.color="inherit";a.style.textDecoration="underline";a.style.marginRight="10px";
+      links.append(a);
+    }
+    card.append(links);outputsEl.append(card);
   }
 }
 async function call(name,args){
@@ -87,7 +97,7 @@ async function run(url,count){
       const state=await call("get_quick_output_status",{project_id:projectId,export_kits:true});
       const progress=state.progress??state.analysis?.percent??0;
       showStatus("Job "+projectId+"\nStatus: "+state.status+"\nStage: "+(state.stage||state.phase||"working")+"\nProgress: "+progress+"%");
-      if(state.outputs)renderOutputs(state.outputs);
+      if(state.outputs)renderOutputs(state.outputs,projectId);
       if(["completed","partial","failed","cancelled","interrupted"].includes(state.status)){
         showStatus("Job "+projectId+"\nStatus: "+state.status+"\n"+(state.error||"Processing finished. Review the generated clips before publishing."));
         break;
