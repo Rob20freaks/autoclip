@@ -115,12 +115,48 @@ async def download_output(request):
 
 
 class BasicAuthMiddleware:
-    """Fail-closed HTTP Basic auth for the UI, JSON API and MCP endpoint."""
+    """Bearer auth for remote MCP; HTTP Basic auth for the UI and JSON API."""
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope.get("path", "").rstrip("/") == "/health":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        raw = headers.get(b"authorization", b"")
+        path = scope.get("path", "").rstrip("/")
+
+        if path == "/mcp" or path.startswith("/mcp/"):
+            token = os.getenv("AUTOCLIP_MCP_BEARER_TOKEN", "")
+            allowed_hosts = {
+                item.strip().lower()
+                for item in os.getenv("AUTOCLIP_MCP_ALLOWED_HOSTS", "").split(",")
+                if item.strip()
+            }
+            host_header = headers.get(b"host", b"").decode("latin-1").lower()
+            host = host_header.split(":", 1)[0]
+            if not token or not allowed_hosts:
+                response = PlainTextResponse("Remote MCP authentication is not configured.", status_code=503)
+                await response(scope, receive, send)
+                return
+            if host not in allowed_hosts:
+                response = PlainTextResponse("Host is not allowed.", status_code=421)
+                await response(scope, receive, send)
+                return
+            try:
+                scheme, _, supplied = raw.decode("latin-1").partition(" ")
+            except UnicodeDecodeError:
+                scheme, supplied = "", ""
+            if scheme.lower() != "bearer" or not secrets.compare_digest(supplied, token):
+                response = PlainTextResponse(
+                    "Bearer token required.",
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                await response(scope, receive, send)
+                return
             await self.app(scope, receive, send)
             return
 
@@ -131,8 +167,6 @@ class BasicAuthMiddleware:
             await response(scope, receive, send)
             return
 
-        headers = dict(scope.get("headers", []))
-        raw = headers.get(b"authorization", b"")
         valid = False
         if raw.startswith(b"Basic "):
             try:
@@ -145,7 +179,7 @@ class BasicAuthMiddleware:
             response = PlainTextResponse(
                 "Authentication required.",
                 status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="AutoClip MCP"'},
+                headers={"WWW-Authenticate": 'Basic realm="AutoClip", charset="UTF-8"'},
             )
             await response(scope, receive, send)
             return
