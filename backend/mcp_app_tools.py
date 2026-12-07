@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from backend.mcp_server import server, start_quick_output, get_quick_output_status
+from backend.mcp_server import server, start_quick_output
 
 
 @server.tool(
@@ -37,7 +37,8 @@ def create_youtube_clips(
     if not 1 <= int(max_clips) <= 10:
         return {"ok": False, "error_code": "invalid_input", "error": "max_clips harus 1–10."}
 
-    targets = platforms or ["youtube_shorts", "tiktok", "instagram_reels"]
+    # AutoClip's canonical strategy identifiers are shorts, tiktok, and reels.
+    targets = platforms or ["shorts", "tiktok", "reels"]
     instruction = (
         "FULLY AUTOMATIC WORKFLOW. Analyze the complete video, find the strongest self-contained "
         "moments, and create no more than the requested number of clips. STRICT DURATION TARGET: "
