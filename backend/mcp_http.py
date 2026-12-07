@@ -1,11 +1,14 @@
 """Remote Streamable HTTP transport for connecting AutoClip to ChatGPT."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import os
 import secrets
+import shutil
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
@@ -34,6 +37,67 @@ async def handle_mcp(scope, receive, send):
 
 async def health(_request):
     return JSONResponse({"ok": True, "service": "autoclip-mcp", "mcp_endpoint": "/mcp"})
+
+
+def _scan_storage():
+    """Collect sizes and file counts without opening or changing user files."""
+    data_dir = Path("/app/data")
+    if not data_dir.exists():
+        return {"ok": False, "error": "Data directory does not exist.", "data_dir": str(data_dir)}
+
+    folder_stats = {}
+    database_files = []
+    total_bytes = 0
+    total_files = 0
+
+    for root, dirs, files in os.walk(data_dir, followlinks=False):
+        dirs[:] = [name for name in dirs if not (Path(root) / name).is_symlink()]
+        relative = Path(root).relative_to(data_dir)
+        folder_name = relative.parts[0] if relative.parts else "(root)"
+        stats = folder_stats.setdefault(folder_name, {"bytes": 0, "files": 0})
+
+        for filename in files:
+            path = Path(root) / filename
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                size = path.stat().st_size
+            except OSError:
+                continue
+
+            stats["bytes"] += size
+            stats["files"] += 1
+            total_bytes += size
+            total_files += 1
+
+            if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+                database_files.append({
+                    "path": str(path.relative_to(data_dir)),
+                    "bytes": size,
+                })
+
+    disk = shutil.disk_usage(data_dir)
+    return {
+        "ok": True,
+        "scope": "read-only; file contents are not opened",
+        "data_dir": str(data_dir),
+        "total": {"bytes": total_bytes, "files": total_files},
+        "folders": folder_stats,
+        "database_files": database_files,
+        "filesystem": {
+            "total_bytes": disk.total,
+            "used_bytes": disk.used,
+            "free_bytes": disk.free,
+        },
+    }
+
+
+async def storage_report(_request):
+    try:
+        report = await asyncio.to_thread(_scan_storage)
+        return JSONResponse(report, status_code=200 if report.get("ok") else 404)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"Storage scan failed: {type(exc).__name__}"}, status_code=500)
 
 
 async def home(_request):
@@ -85,14 +149,13 @@ async def job_status(request):
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": str(exc)[:500]}, status_code=500)
 
-async def download_output(request):
-    from pathlib import Path
-    from backend.services import quick_output_runner as quick
 
+async def download_output(request):
     project_id = request.path_params["project_id"]
     kind = request.path_params["kind"]
     try:
         index = int(request.path_params["index"])
+        from backend.services import quick_output_runner as quick
         result = quick.status(project_id, export_kits=True)
         outputs = result.get("outputs", [])
         if index < 0 or index >= len(outputs):
@@ -157,9 +220,6 @@ class BasicAuthMiddleware:
                 )
                 await response(scope, receive, send)
                 return
-            # Starlette Mount("/mcp") otherwise redirects the exact /mcp
-            # endpoint to /mcp/ with HTTP 307. Some MCP clients do not follow
-            # that redirect for POST requests, so normalize it internally.
             if scope.get("path") == "/mcp":
                 scope["path"] = "/mcp/"
                 scope["raw_path"] = b"/mcp/"
@@ -185,9 +245,9 @@ class BasicAuthMiddleware:
             response = PlainTextResponse(
                 "Authentication required.",
                 status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="AutoClip", charset="UTF-8"'},
+                headers={"WWW-Authenticate": 'Basic realm="UTF-8"'},
             )
-            await response(scope, receive, send)
+            await self.app(scope, receive, send)
             return
         await self.app(scope, receive, send)
 
@@ -205,6 +265,7 @@ app = Starlette(
         Route("/health", health),
         Route("/health/", health),
         Route("/", home),
+        Route("/admin/storage-report", storage_report, methods=["GET"]),
         Route("/api/jobs", create_job, methods=["POST"]),
         Route("/api/jobs/{project_id:str}", job_status, methods=["GET"]),
         Route("/api/jobs/{project_id:str}/files/{kind:str}/{index:int}", download_output, methods=["GET"]),
