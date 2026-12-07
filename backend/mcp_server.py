@@ -51,9 +51,12 @@ logger = logging.getLogger(__name__)
 
 try:  # mcp 2.x
     from mcp.server.mcpserver import MCPServer as _Server, Context  # type: ignore
+    from mcp.server.apps import Apps  # type: ignore
+    apps_extension = Apps()
 except ImportError:  # mcp 1.x
     try:
         from mcp.server.fastmcp import FastMCP as _Server, Context  # type: ignore
+        apps_extension = None
     except ImportError as e:  # pragma: no cover
         raise SystemExit("缺少 mcp SDK：pip install mcp") from e
 
@@ -70,11 +73,16 @@ INSTRUCTIONS = """AutoClip 把长视频自动制作成适合指定平台的视�
 没有字幕时会用本地 Whisper 转写，首次较慢。想省钱或离线：provider="ollama"（需本机装 Ollama）。
 切片为 0 通常是评分阈值过高，用 min_score=0.5 重试。"""
 
-server = _Server(
-    name="autoclip",
-    instructions=INSTRUCTIONS,
+_server_kwargs: Dict[str, Any] = {
+    "name": "autoclip",
+    "instructions": INSTRUCTIONS,
     **({'version': __version__} if 'version' in inspect.signature(_Server).parameters else {}),
-)
+}
+if apps_extension is not None:
+    # Advertise MCP Apps support; the remote MCP UI tool/resource is registered
+    # by backend.mcp_app_tools immediately after this module is imported.
+    _server_kwargs["extensions"] = [apps_extension]
+server = _Server(**_server_kwargs)
 
 
 @server.tool(name='get_version', description='读取 AutoClip CLI / MCP 的版本号，核对同事的测试环境。')
