@@ -1,0 +1,12 @@
+FROM python:3.11-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl build-essential && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY requirements.txt pyproject.toml README.md ./
+RUN pip install --no-cache-dir .
+COPY backend ./backend
+RUN mkdir -p /data && useradd -m -u 10001 autoclip && chown -R autoclip:autoclip /app /data
+USER autoclip
+ENV AUTOCLIP_DATA_DIR=/data
+EXPOSE 8000
+CMD ["uvicorn", "backend.mcp_http:app", "--host", "0.0.0.0", "--port", "8000"]
