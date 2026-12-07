@@ -322,14 +322,11 @@ def create_app(mode: str = "web") -> FastAPI:
                 )
             return await call_next(request)
 
-        # On Railway, protect the complete web/API surface by default. Local
-        # development remains unchanged unless explicitly enabled. An explicit
-        # false value is honored only outside Railway; production must fail closed.
+        # Railway deployments must never disable web/API authentication through
+        # an environment override. Local development remains opt-in.
         auth_setting = os.getenv("AUTOCLIP_REQUIRE_WEB_AUTH", "").strip().lower()
         is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID"))
-        require_web_auth = auth_setting in {"1", "true", "yes", "on"} or (
-            is_railway and auth_setting not in {"0", "false", "no", "off"}
-        )
+        require_web_auth = is_railway or auth_setting in {"1", "true", "yes", "on"}
         if not require_web_auth:
             return await call_next(request)
 
