@@ -52,6 +52,7 @@ const app = new App({name:"AutoClip",version:"1.0.0"},{},{autoResize:true});
 const form=document.getElementById("form"),urlInput=document.getElementById("url");
 const countInput=document.getElementById("count"),submit=document.getElementById("submit");
 const statusEl=document.getElementById("status"),outputsEl=document.getElementById("outputs");
+const downloadBase="https://autoclip-mcp-production.up.railway.app";
 let busy=false;
 function payload(result){
   if(result?.structuredContent)return result.structuredContent;
@@ -71,7 +72,7 @@ function renderOutputs(rows,projectId){
     for(const kind of ["video","cover","kit"]){
       if(!row[({video:"video_path",cover:"cover_path",kit:"kit_path"})[kind]])continue;
       const a=document.createElement("a");
-      a.href="/api/jobs/"+encodeURIComponent(projectId)+"/files/"+kind+"/"+i;
+      a.href=downloadBase+"/api/jobs/"+encodeURIComponent(projectId)+"/files/"+kind+"/"+i;
       a.target="_blank";a.rel="noopener noreferrer";a.textContent="Download "+kind;
       a.style.color="inherit";a.style.textDecoration="underline";a.style.marginRight="10px";
       links.append(a);
