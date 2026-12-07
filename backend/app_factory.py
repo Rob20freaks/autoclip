@@ -322,7 +322,15 @@ def create_app(mode: str = "web") -> FastAPI:
                 )
             return await call_next(request)
 
-        if os.getenv("AUTOCLIP_REQUIRE_WEB_AUTH", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        # On Railway, protect the complete web/API surface by default. Local
+        # development remains unchanged unless explicitly enabled. An explicit
+        # false value is honored only outside Railway; production must fail closed.
+        auth_setting = os.getenv("AUTOCLIP_REQUIRE_WEB_AUTH", "").strip().lower()
+        is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID"))
+        require_web_auth = auth_setting in {"1", "true", "yes", "on"} or (
+            is_railway and auth_setting not in {"0", "false", "no", "off"}
+        )
+        if not require_web_auth:
             return await call_next(request)
 
         expected_user = os.getenv("AUTOCLIP_WEB_AUTH_USERNAME", "")
