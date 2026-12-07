@@ -1,21 +1,18 @@
-"""Remote Streamable HTTP transport for connecting AutoClip to ChatGPT.
-
-Run with:
-    uvicorn backend.mcp_http:app --host 0.0.0.0 --port 8000
-
-MCP endpoint: /mcp
-"""
+"""Remote Streamable HTTP transport for connecting AutoClip to ChatGPT."""
 from __future__ import annotations
 
+import base64
+import binascii
+import os
+import secrets
 from contextlib import asynccontextmanager
 
 from starlette.applications import Starlette
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
 from backend.mcp_server import server, configure_environment, setup_logging
-# Register the higher-level YouTube workflow tool on the same MCP server.
 import backend.mcp_app_tools  # noqa: F401
 
 
@@ -89,6 +86,44 @@ async def job_status(request):
         return JSONResponse({"ok": False, "error": str(exc)[:500]}, status_code=500)
 
 
+class BasicAuthMiddleware:
+    """Fail-closed HTTP Basic auth for the UI, JSON API and MCP endpoint."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path") == "/health":
+            await self.app(scope, receive, send)
+            return
+
+        username = os.getenv("AUTOCLIP_WEB_AUTH_USERNAME", "")
+        password = os.getenv("AUTOCLIP_WEB_AUTH_PASSWORD", "")
+        if not username or not password:
+            response = PlainTextResponse("AutoClip authentication is not configured.", status_code=503)
+            await response(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        raw = headers.get(b"authorization", b"")
+        valid = False
+        if raw.startswith(b"Basic "):
+            try:
+                decoded = base64.b64decode(raw[6:], validate=True).decode("utf-8")
+                supplied_user, supplied_password = decoded.split(":", 1)
+                valid = secrets.compare_digest(supplied_user, username) and secrets.compare_digest(supplied_password, password)
+            except (ValueError, UnicodeDecodeError, binascii.Error):
+                valid = False
+        if not valid:
+            response = PlainTextResponse(
+                "Authentication required.",
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="AutoClip MCP"'},
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     configure_environment()
@@ -107,3 +142,4 @@ app = Starlette(
     ],
     lifespan=lifespan,
 )
+app.add_middleware(BasicAuthMiddleware)
