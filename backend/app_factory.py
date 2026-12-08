@@ -194,6 +194,8 @@ def create_app(mode: str = "web") -> FastAPI:
     # 注册路由
     app.include_router(health_router, prefix="/api/health", tags=["health"])
     app.include_router(api_router, prefix="/api/v1")
+    from backend.api.admin_storage import router as admin_storage_router
+    app.include_router(admin_storage_router)
     # local-only shutdown intent from the desktop shell (token-guarded).
     from backend.api.internal import router as internal_router
     app.include_router(internal_router, tags=["internal"])
